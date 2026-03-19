@@ -1,0 +1,32 @@
+[package]
+name = "near-evm-sim"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "REVM-based EVM transaction simulator for NEAR Chain Signatures"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/user/near-evm-sim"
+keywords = ["near", "evm", "revm", "simulation", "chain-signatures"]
+categories = ["cryptography::cryptocurrencies", "simulation"]
+
+[dependencies]
+# EVM simulation — NO alloydb feature to avoid alloy version conflicts
+revm = { version = "14", default-features = false, features = ["std", "serde"] }
+
+# NEAR Chain Signatures TX types
+omni-transaction = { version = "0.4", default-features = false, features = ["evm"] }
+
+# Blocking HTTP for JSON-RPC (custom Database impl, no alloy needed)
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Hashing
+tiny-keccak = { version = "2", features = ["keccak"] }
+
+# Error handling
+thiserror = "2"
+eyre = "0.6"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
