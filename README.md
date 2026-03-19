@@ -16,61 +16,78 @@ NEAR Chain Signatures signs transactions on any EVM chain from a NEAR account. T
 
 ## Solution
 
-```rust
+```rust,no_run
 use near_evm_sim::{simulate, SimConfig, BlockSpec};
-use omni_transaction::evm::evm_transaction::EVMTransaction;
+use omni_transaction::evm::EVMTransaction;
 
-let tx = EVMTransaction { /* built via omni-transaction-rs */ };
+let tx = EVMTransaction { /* built via omni-transaction-rs */
+    chain_id: 1, nonce: 0, to: Some([0u8; 20]), value: 0,
+    input: vec![], gas_limit: 21_000,
+    max_fee_per_gas: 0, max_priority_fee_per_gas: 0, access_list: vec![],
+};
 let sender = [0xAB; 20]; // Chain Signatures derived address
 
 let config = SimConfig {
-    rpc_url: "https://eth.llamarpc.com".into(),
+    rpc_url: "https://ethereum-rpc.publicnode.com".into(),
     chain_id: 1,
     block: BlockSpec::Latest,
+    spec_id: None, // defaults to CANCUN
 };
 
-let result = simulate(&tx, sender, &config).await?;
+// NOTE: blocking call. Wrap with tokio::task::spawn_blocking in async contexts.
+let result = simulate(&tx, sender, &config).unwrap();
 
 if result.success {
     // Safe to request MPC signature
-    let payload = keccak256(&tx.build_for_signing());
-    // sign_request(payload, path, key_version)
 } else {
-    // Don't waste signing gas
     eprintln!("Would revert: {}", result.revert_reason.unwrap_or_default());
 }
 ```
 
 ## Features
 
-- **`omni-transaction-rs` native** — accepts `EVMTransaction` directly, zero conversion overhead
-- **Multi-chain** — Ethereum, Arbitrum, Base, Optimism, Mantle, Polygon — any EVM chain with an RPC
-- **Fork simulation** — forks real chain state via [REVM](https://github.com/bluealloy/revm) + AlloyDB
+- **`omni-transaction-rs` native** — accepts `EVMTransaction` directly
+- **Multi-chain** — any EVM chain with an RPC endpoint
+- **Fork simulation** — forks real chain state via [REVM](https://github.com/bluealloy/revm) with custom RPC database
+- **Batch RPC** — `basic_ref()` sends 3 RPC calls in 1 HTTP request (3x RTT reduction)
 - **Revert decoding** — `Error(string)` and `Panic(uint256)` decoded automatically
 - **Batch simulation** — `simulate_many()` runs sequential transactions with shared state
-- **No nearcore dependency** — pure Rust, usable in CLIs, bots, backends
+- **Configurable spec** — `spec_id` field for Shanghai, Cancun, or any REVM `SpecId`
+- **No alloy/nearcore dependency** — zero version conflicts
+
+## Important: blocking API
+
+This library uses `reqwest::blocking` for HTTP. If calling from within a `tokio` runtime, you **must** wrap calls:
+
+```rust,no_run
+# fn example() {
+let result = tokio::task::spawn_blocking(move || {
+    near_evm_sim::simulate(&tx, sender, &config)
+}).await.unwrap();
+# }
+```
+
+## CLI
+
+```bash
+cargo install near-evm-sim --features cli
+
+near-evm-sim check \
+  --rpc https://ethereum-rpc.publicnode.com \
+  --chain-id 1 \
+  --sender 0xABABABABABABABABABABABABABABABABABABABAB \
+  --to 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48 \
+  --data 0x70a08231000000000000000000000000abababababababababababababababababababab \
+  --gas-limit 50000
+```
 
 ## Why not...
 
 | Tool | Gap |
 |------|-----|
-| `aurora-evm` | SputnikVM-based, Aurora L2 only. No RPC fork. [Known stack overflow issue](https://github.com/aurora-is-near/aurora-engine/issues/627). |
-| Tenderly API | External SaaS. API key required. Can't embed in Rust CLIs without HTTP dep. |
+| `aurora-evm` | SputnikVM-based, Aurora L2 only. No RPC fork. [Known issue](https://github.com/aurora-is-near/aurora-engine/issues/627). |
+| Tenderly API | External SaaS. API key required. |
 | `simulate_intents` | NEAR VM only. Cannot simulate EVM transactions. |
-
-## Install
-
-```toml
-[dependencies]
-near-evm-sim = "0.1"
-omni-transaction = { version = "0.4", default-features = false, features = ["evm"] }
-```
-
-## Run the example
-
-```bash
-ETH_RPC_URL=https://eth.llamarpc.com cargo run --example preflight
-```
 
 ## License
 

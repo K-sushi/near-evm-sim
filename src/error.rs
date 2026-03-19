@@ -12,4 +12,10 @@ pub enum SimError {
 
     #[error("block not found: {0}")]
     BlockNotFound(String),
+
+    #[error("hex decode error: {0}")]
+    HexDecode(String),
+
+    #[error("malformed RPC response: {0}")]
+    MalformedResponse(String),
 }

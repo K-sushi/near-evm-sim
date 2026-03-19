@@ -18,6 +18,7 @@ fn main() -> eyre::Result<()> {
         rpc_url,
         chain_id: 1,
         block: BlockSpec::Latest,
+        spec_id: None,
     };
 
     // === Scenario 1: Simple ETH transfer (0 value — always succeeds) ===

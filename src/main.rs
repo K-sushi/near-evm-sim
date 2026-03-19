@@ -1,15 +1,4 @@
 //! CLI for near-evm-sim: preflight check for NEAR Chain Signatures.
-//!
-//! ```bash
-//! cargo run --features cli -- check \
-//!   --rpc https://eth.llamarpc.com \
-//!   --chain-id 1 \
-//!   --sender 0xABCD...1234 \
-//!   --to 0xA0b8...eB48 \
-//!   --data 0xa9059cbb... \
-//!   --value 0 \
-//!   --gas-limit 100000
-//! ```
 
 use clap::{Parser, Subcommand};
 use near_evm_sim::{simulate, BlockSpec, SimConfig};
@@ -34,15 +23,15 @@ enum Commands {
         #[arg(long, default_value = "1")]
         chain_id: u64,
 
-        /// Sender address (Chain Signatures derived address), hex with 0x prefix
+        /// Sender address (hex, 0x-prefixed)
         #[arg(long)]
         sender: String,
 
-        /// Target contract address, hex with 0x prefix
+        /// Target address (hex, 0x-prefixed). Omit for contract creation.
         #[arg(long)]
-        to: String,
+        to: Option<String>,
 
-        /// Calldata, hex with 0x prefix (empty for plain transfer)
+        /// Calldata (hex, 0x-prefixed)
         #[arg(long, default_value = "0x")]
         data: String,
 
@@ -54,11 +43,11 @@ enum Commands {
         #[arg(long, default_value = "100000")]
         gas_limit: u128,
 
-        /// Block number to fork from (default: latest)
+        /// Block number (default: latest)
         #[arg(long)]
         block: Option<u64>,
 
-        /// Nonce (default: 0)
+        /// Nonce
         #[arg(long, default_value = "0")]
         nonce: u64,
     },
@@ -80,48 +69,45 @@ fn main() -> eyre::Result<()> {
             nonce,
         } => {
             let sender_bytes = parse_address(&sender)?;
-            let to_bytes = parse_address(&to)?;
+            let to_bytes = to.as_deref().map(parse_address).transpose()?;
             let input = parse_hex(&data)?;
 
             let config = SimConfig {
                 rpc_url: rpc,
                 chain_id,
                 block: block.map(BlockSpec::Number).unwrap_or(BlockSpec::Latest),
+                spec_id: None, // default CANCUN
             };
 
             let tx = EVMTransaction {
                 chain_id,
                 nonce,
-                to: Some(to_bytes),
+                to: to_bytes,
                 value,
                 input,
                 gas_limit,
-                max_fee_per_gas: 20_000_000_000,
-                max_priority_fee_per_gas: 1_000_000_000,
+                max_fee_per_gas: 0, // zeroed in simulation anyway
+                max_priority_fee_per_gas: 0,
                 access_list: vec![],
             };
 
             let result = simulate(&tx, sender_bytes, &config)?;
 
-            // Structured output
             if result.success {
                 println!("STATUS:  SUCCESS");
                 println!("GAS:     {}", result.gas_used);
                 println!("LOGS:    {}", result.logs.len());
                 if !result.output.is_empty() {
-                    println!(
-                        "OUTPUT:  0x{}",
-                        result.output.iter().map(|b| format!("{b:02x}")).collect::<String>()
-                    );
+                    println!("OUTPUT:  0x{}", hex::encode(&result.output));
                 }
-                println!("\nVERDICT: SIGN — safe to request Chain Signatures MPC signature");
+                println!("\nVERDICT: SIGN — safe to request MPC signature");
             } else {
                 println!("STATUS:  REVERT");
                 println!("GAS:     {}", result.gas_used);
                 if let Some(reason) = &result.revert_reason {
                     println!("REASON:  {reason}");
                 }
-                println!("\nVERDICT: SKIP — do NOT sign, transaction would revert");
+                println!("\nVERDICT: SKIP — do NOT sign");
                 std::process::exit(1);
             }
         }
@@ -130,31 +116,22 @@ fn main() -> eyre::Result<()> {
     Ok(())
 }
 
-fn parse_address(hex: &str) -> eyre::Result<[u8; 20]> {
-    let hex = hex.trim_start_matches("0x");
-    if hex.len() != 40 {
-        eyre::bail!("invalid address length: expected 40 hex chars, got {}", hex.len());
+fn parse_address(hex_str: &str) -> eyre::Result<[u8; 20]> {
+    let hex_str = hex_str.trim_start_matches("0x");
+    if hex_str.len() != 40 {
+        eyre::bail!("invalid address: expected 40 hex chars, got {}", hex_str.len());
     }
-    let bytes = parse_hex_raw(hex)?;
+    let bytes = hex::decode(hex_str)
+        .map_err(|e| eyre::eyre!("invalid address hex: {e}"))?;
     let mut arr = [0u8; 20];
     arr.copy_from_slice(&bytes);
     Ok(arr)
 }
 
-fn parse_hex(hex: &str) -> eyre::Result<Vec<u8>> {
-    let hex = hex.trim_start_matches("0x");
-    if hex.is_empty() {
+fn parse_hex(hex_str: &str) -> eyre::Result<Vec<u8>> {
+    let hex_str = hex_str.trim_start_matches("0x");
+    if hex_str.is_empty() {
         return Ok(vec![]);
     }
-    parse_hex_raw(hex)
-}
-
-fn parse_hex_raw(hex: &str) -> eyre::Result<Vec<u8>> {
-    (0..hex.len())
-        .step_by(2)
-        .map(|i| {
-            u8::from_str_radix(&hex[i..i + 2], 16)
-                .map_err(|e| eyre::eyre!("invalid hex at position {i}: {e}"))
-        })
-        .collect()
+    hex::decode(hex_str).map_err(|e| eyre::eyre!("invalid hex: {e}"))
 }

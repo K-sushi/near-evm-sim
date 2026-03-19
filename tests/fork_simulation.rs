@@ -15,6 +15,7 @@ fn eth_config() -> SimConfig {
         rpc_url: rpc_url(),
         chain_id: 1,
         block: BlockSpec::Latest,
+        spec_id: None,
     }
 }
 

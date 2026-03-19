@@ -9,7 +9,9 @@ use omni_transaction::evm::EVMTransaction;
 /// Which block to fork from.
 #[derive(Debug, Clone)]
 pub enum BlockSpec {
+    /// Latest finalized block.
     Latest,
+    /// Specific block number.
     Number(u64),
 }
 
@@ -26,11 +28,17 @@ impl BlockSpec {
 #[derive(Debug, Clone)]
 pub struct SimConfig {
     /// HTTP RPC endpoint of the target EVM chain.
+    ///
+    /// **Security note:** Do not embed API keys in the URL path. Use header-based auth
+    /// if your RPC provider supports it, as error messages may expose the URL host.
     pub rpc_url: String,
-    /// Chain ID (1 = Ethereum, 42161 = Arbitrum, 8453 = Base, ...).
+    /// Chain ID (1 = Ethereum, 42161 = Arbitrum, 8453 = Base, 5000 = Mantle).
     pub chain_id: u64,
     /// Block to fork from.
     pub block: BlockSpec,
+    /// EVM specification version. Defaults to `CANCUN` if `None`.
+    /// Use `SHANGHAI` for chains that haven't activated Cancun.
+    pub spec_id: Option<SpecId>,
 }
 
 /// A log emitted during simulation.
@@ -64,9 +72,8 @@ pub struct SimResult {
 /// Use this before calling NEAR Chain Signatures to avoid wasting MPC signing
 /// gas on transactions that would revert.
 ///
-/// # Note
-/// This function makes **blocking** HTTP calls to the RPC endpoint.
-/// Call from a sync context, or wrap with `tokio::task::spawn_blocking`.
+/// **Note:** Makes blocking HTTP calls. Wrap with `tokio::task::spawn_blocking`
+/// if calling from an async context.
 pub fn simulate(
     tx: &EVMTransaction,
     sender: [u8; 20],
@@ -74,25 +81,25 @@ pub fn simulate(
 ) -> Result<SimResult, SimError> {
     let mut tx_env = to_tx_env(tx, sender)?;
     // Simulation mode: zero gas price bypasses sender balance check
-    // (same behavior as eth_call — we test execution, not sender solvency)
+    // (same behavior as eth_call)
     tx_env.gas_price = U256::ZERO;
     tx_env.gas_priority_fee = None;
 
     let block_tag = config.block.to_tag();
-    let block_env = rpc::fetch_block_env(&config.rpc_url, &block_tag)?;
-    let mut db = rpc::build_fork_db(&config.rpc_url, &block_tag);
+    let (mut db, block_env) = rpc::build_fork_db(&config.rpc_url, &block_tag);
+    let spec = config.spec_id.unwrap_or(SpecId::CANCUN);
 
     let result_and_state = {
         let mut evm = Evm::builder()
             .with_db(&mut db)
-            .with_spec_id(SpecId::CANCUN)
+            .with_spec_id(spec)
             .modify_cfg_env(|cfg| {
                 cfg.chain_id = config.chain_id;
             })
             .modify_block_env(|blk| {
                 blk.number = U256::from(block_env.number);
                 blk.timestamp = U256::from(block_env.timestamp);
-                blk.basefee = U256::ZERO; // simulation: skip gas price vs basefee check
+                blk.basefee = U256::ZERO; // simulation: skip gas vs basefee check
                 blk.coinbase = block_env.coinbase;
                 blk.gas_limit = U256::from(block_env.gas_limit);
                 blk.difficulty = block_env.difficulty;
@@ -113,8 +120,8 @@ pub fn simulate_many(
     config: &SimConfig,
 ) -> Result<Vec<SimResult>, SimError> {
     let block_tag = config.block.to_tag();
-    let block_env = rpc::fetch_block_env(&config.rpc_url, &block_tag)?;
-    let mut db = rpc::build_fork_db(&config.rpc_url, &block_tag);
+    let (mut db, block_env) = rpc::build_fork_db(&config.rpc_url, &block_tag);
+    let spec = config.spec_id.unwrap_or(SpecId::CANCUN);
     let mut results = Vec::with_capacity(txs.len());
 
     for (tx, sender) in txs {
@@ -125,14 +132,14 @@ pub fn simulate_many(
         let exec_result = {
             let mut evm = Evm::builder()
                 .with_db(&mut db)
-                .with_spec_id(SpecId::CANCUN)
+                .with_spec_id(spec)
                 .modify_cfg_env(|cfg| {
                     cfg.chain_id = config.chain_id;
                 })
                 .modify_block_env(|blk| {
                     blk.number = U256::from(block_env.number);
                     blk.timestamp = U256::from(block_env.timestamp);
-                    blk.basefee = U256::ZERO; // simulation: skip gas price vs basefee check
+                    blk.basefee = U256::ZERO;
                     blk.coinbase = block_env.coinbase;
                     blk.gas_limit = U256::from(block_env.gas_limit);
                     blk.difficulty = block_env.difficulty;
@@ -199,7 +206,7 @@ fn decode_revert(data: &[u8]) -> Option<String> {
         return if data.is_empty() {
             Some("reverted without reason".into())
         } else {
-            Some(format!("reverted: 0x{}", hex_encode(data)))
+            Some(format!("reverted: 0x{}", hex::encode(data)))
         };
     }
 
@@ -231,7 +238,7 @@ fn decode_revert(data: &[u8]) -> Option<String> {
         return Some(format!("Panic({code:#x}): {reason}"));
     }
 
-    Some(format!("custom error: 0x{}", hex_encode(data)))
+    Some(format!("custom error: 0x{}", hex::encode(data)))
 }
 
 fn abi_u64(data: &[u8]) -> u64 {
@@ -240,10 +247,6 @@ fn abi_u64(data: &[u8]) -> u64 {
     }
     let bytes: [u8; 8] = data[24..32].try_into().unwrap_or_default();
     u64::from_be_bytes(bytes)
-}
-
-fn hex_encode(data: &[u8]) -> String {
-    data.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]
