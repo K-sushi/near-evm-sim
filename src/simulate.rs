@@ -72,9 +72,13 @@ pub fn simulate(
     sender: [u8; 20],
     config: &SimConfig,
 ) -> Result<SimResult, SimError> {
-    let tx_env = to_tx_env(tx, sender)?;
-    let block_tag = config.block.to_tag();
+    let mut tx_env = to_tx_env(tx, sender)?;
+    // Simulation mode: zero gas price bypasses sender balance check
+    // (same behavior as eth_call — we test execution, not sender solvency)
+    tx_env.gas_price = U256::ZERO;
+    tx_env.gas_priority_fee = None;
 
+    let block_tag = config.block.to_tag();
     let block_env = rpc::fetch_block_env(&config.rpc_url, &block_tag)?;
     let mut db = rpc::build_fork_db(&config.rpc_url, &block_tag);
 
@@ -88,7 +92,7 @@ pub fn simulate(
             .modify_block_env(|blk| {
                 blk.number = U256::from(block_env.number);
                 blk.timestamp = U256::from(block_env.timestamp);
-                blk.basefee = U256::from(block_env.base_fee);
+                blk.basefee = U256::ZERO; // simulation: skip gas price vs basefee check
                 blk.coinbase = block_env.coinbase;
                 blk.gas_limit = U256::from(block_env.gas_limit);
                 blk.difficulty = block_env.difficulty;
@@ -114,7 +118,9 @@ pub fn simulate_many(
     let mut results = Vec::with_capacity(txs.len());
 
     for (tx, sender) in txs {
-        let tx_env = to_tx_env(tx, *sender)?;
+        let mut tx_env = to_tx_env(tx, *sender)?;
+        tx_env.gas_price = U256::ZERO;
+        tx_env.gas_priority_fee = None;
 
         let exec_result = {
             let mut evm = Evm::builder()
@@ -126,7 +132,7 @@ pub fn simulate_many(
                 .modify_block_env(|blk| {
                     blk.number = U256::from(block_env.number);
                     blk.timestamp = U256::from(block_env.timestamp);
-                    blk.basefee = U256::from(block_env.base_fee);
+                    blk.basefee = U256::ZERO; // simulation: skip gas price vs basefee check
                     blk.coinbase = block_env.coinbase;
                     blk.gas_limit = U256::from(block_env.gas_limit);
                     blk.difficulty = block_env.difficulty;

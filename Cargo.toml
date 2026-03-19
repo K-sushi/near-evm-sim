@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.80"
 description = "REVM-based EVM transaction simulator for NEAR Chain Signatures"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/user/near-evm-sim"
+repository = "https://github.com/K-sushi/near-evm-sim"
 keywords = ["near", "evm", "revm", "simulation", "chain-signatures"]
 categories = ["cryptography::cryptocurrencies", "simulation"]
 
@@ -17,7 +17,7 @@ revm = { version = "14", default-features = false, features = ["std", "serde"] }
 omni-transaction = { version = "0.4", default-features = false, features = ["evm"] }
 
 # Blocking HTTP for JSON-RPC (custom Database impl, no alloy needed)
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "gzip"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -27,6 +27,17 @@ tiny-keccak = { version = "2", features = ["keccak"] }
 # Error handling
 thiserror = "2"
 eyre = "0.6"
+
+# CLI (optional)
+clap = { version = "4", features = ["derive", "env"], optional = true }
+
+[features]
+default = []
+cli = ["dep:clap"]
+
+[[bin]]
+name = "near-evm-sim"
+required-features = ["cli"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
