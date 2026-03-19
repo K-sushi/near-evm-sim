@@ -110,10 +110,8 @@ impl RpcDb {
             .map_err(|e| format!("RPC batch read failed: {e}"))?;
 
         // Try batch response (array)
-        if let Ok(mut arr) = serde_json::from_str::<Vec<Value>>(&text) {
-            arr.sort_by_key(|v| v["id"].as_u64().unwrap_or(0));
-
-            // Validate response count matches request count
+        if let Ok(arr) = serde_json::from_str::<Vec<Value>>(&text) {
+            // Validate response count
             if arr.len() < calls.len() {
                 return Err(format!(
                     "batch response count mismatch: expected {}, got {}",
@@ -122,9 +120,22 @@ impl RpcDb {
                 ));
             }
 
-            return arr
+            // X3: Match responses by id (1-indexed), reject malformed/missing ids
+            let mut ordered = vec![Value::Null; calls.len()];
+            for item in &arr {
+                if let Some(id) = item["id"].as_u64() {
+                    let idx = id.wrapping_sub(1) as usize;
+                    if idx < calls.len() {
+                        ordered[idx] = item.clone();
+                    }
+                }
+            }
+            if ordered.iter().any(|v| v.is_null()) {
+                return Err("batch response has missing or malformed id fields".into());
+            }
+
+            return ordered
                 .iter()
-                .take(calls.len())
                 .map(|v| {
                     if let Some(err) = v.get("error") {
                         Err(format!("RPC batch item error: {err}"))
@@ -243,11 +254,14 @@ impl DatabaseRef for RpcDb {
 }
 
 /// Build a `CacheDB<RpcDb>` for fork simulation.
-pub(crate) fn build_fork_db(rpc_url: &str, block_tag: &str) -> (CacheDB<RpcDb>, BlockEnv) {
+/// Returns error if block env cannot be fetched (X1: no panic).
+pub(crate) fn build_fork_db(
+    rpc_url: &str,
+    block_tag: &str,
+) -> Result<(CacheDB<RpcDb>, BlockEnv), String> {
     let db = RpcDb::new(rpc_url, block_tag);
-    // Fetch block env using the SAME HTTP client (shared connection pool)
-    let block_env = db.fetch_block_env().expect("failed to fetch block env");
-    (CacheDB::new(db), block_env)
+    let block_env = db.fetch_block_env()?;
+    Ok((CacheDB::new(db), block_env))
 }
 
 // --- Parsing helpers ---
@@ -298,16 +312,18 @@ fn keccak256(data: &[u8]) -> B256 {
 }
 
 /// Strip potential API keys from error messages (urls with path/query).
+/// X2: no unwrap — all paths are safe even with malformed URLs.
 fn redact_url(msg: &str) -> String {
-    // Simple: if message contains "http", redact everything after the host
     if let Some(start) = msg.find("http") {
         if let Some(end) = msg[start..].find(|c: char| c.is_whitespace() || c == ')' || c == '\'')
         {
             let url = &msg[start..start + end];
-            if let Some(path_start) = url.find("://").and_then(|s| url[s + 3..].find('/')) {
-                let redacted =
-                    format!("{}[REDACTED]", &url[..url.find("://").unwrap() + 3 + path_start]);
-                return msg.replace(url, &redacted);
+            if let Some(scheme_end) = url.find("://") {
+                if let Some(path_start) = url[scheme_end + 3..].find('/') {
+                    let host_end = scheme_end + 3 + path_start;
+                    let redacted = format!("{}[REDACTED]", &url[..host_end]);
+                    return msg.replace(url, &redacted);
+                }
             }
         }
     }

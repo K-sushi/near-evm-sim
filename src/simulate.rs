@@ -86,7 +86,8 @@ pub fn simulate(
     tx_env.gas_priority_fee = None;
 
     let block_tag = config.block.to_tag();
-    let (mut db, block_env) = rpc::build_fork_db(&config.rpc_url, &block_tag);
+    let (mut db, block_env) =
+        rpc::build_fork_db(&config.rpc_url, &block_tag).map_err(SimError::Rpc)?;
     let spec = config.spec_id.unwrap_or(SpecId::CANCUN);
 
     let result_and_state = {
@@ -120,7 +121,8 @@ pub fn simulate_many(
     config: &SimConfig,
 ) -> Result<Vec<SimResult>, SimError> {
     let block_tag = config.block.to_tag();
-    let (mut db, block_env) = rpc::build_fork_db(&config.rpc_url, &block_tag);
+    let (mut db, block_env) =
+        rpc::build_fork_db(&config.rpc_url, &block_tag).map_err(SimError::Rpc)?;
     let spec = config.spec_id.unwrap_or(SpecId::CANCUN);
     let mut results = Vec::with_capacity(txs.len());
 
